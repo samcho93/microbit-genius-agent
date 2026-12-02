@@ -13,6 +13,7 @@
 // - 의존 패키지 없음 (Node.js 18+ 내장 모듈만 사용)
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { spawnClaude } from './samstudy-claude.mjs';
 import { writeFileSync, unlinkSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, extname, sep } from 'node:path';
@@ -41,7 +42,6 @@ const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 
 const PORT = +opt('port', process.env.MGKA_PORT || 8787);
 const EXTRA = (opt('origin', process.env.MGKA_ORIGIN || '')).split(',').filter(Boolean);
 const ALLOWED = ['https://samcho93.github.io', ...EXTRA];
-const CLAUDE = process.env.CLAUDE_BIN || 'claude';
 const isWin = process.platform === 'win32';
 
 const originOk = o => !o || ALLOWED.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
@@ -57,15 +57,11 @@ function cors(req, res) {
   }
 }
 
-// 따옴표 처리 (Windows 는 shell 로 실행하므로)
-const q = s => (isWin ? `"${String(s).replace(/"/g, '\\"')}"` : s);
-
 function runClaude(args, input, onLine) {
   return new Promise((resolve, reject) => {
-    // Windows 의 claude 는 .cmd 이므로 셸로 실행 (인자는 직접 따옴표 처리한 한 줄 명령)
-    const p = isWin
-      ? spawn([CLAUDE, ...args.map(q)].join(' '), { shell: true, windowsHide: true })
-      : spawn(CLAUDE, args, { windowsHide: true });
+    // Claude CLI 연결: SamStudy 공통 모듈 samstudy-claude (SamStudy 앱에서 켜면 앱의 Claude 게이트웨이, 혼자 켜면 이 PC 의 claude 를 직접)
+    //  — Windows 의 npm claude.cmd 도 실제 실행 파일을 찾아 실행하므로 셸 · 따옴표 처리가 필요 없다
+    const p = spawnClaude(args, {});
     let err = '', buf = '';
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', d => {
@@ -76,7 +72,8 @@ function runClaude(args, input, onLine) {
     p.stderr.on('data', d => { err += d; });
     p.on('error', reject);
     p.on('close', code => { if (buf.trim()) onLine(buf); code === 0 ? resolve() : reject(new Error(err.trim() || 'claude 종료 코드 ' + code)); });
-    if (input !== null) { p.stdin.write(input); p.stdin.end(); }
+    if (input !== null) p.stdin.write(input);
+    p.stdin.end();
     return p;
   });
 }
